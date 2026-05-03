@@ -35,7 +35,7 @@ export function EditAppointmentModal({
     }
 
     if (!form.service.trim()) {
-      setLocalError("Informe o serviço.");
+      setLocalError("Informe o tipo de agendamento.");
       return;
     }
 
@@ -73,11 +73,11 @@ export function EditAppointmentModal({
           </Select>
         </Field>
 
-        <Field label="Serviço">
+        <Field label="Tipo de agendamento">
           <Input
             value={form.service}
             onChange={(e) => setForm({ ...form, service: e.target.value })}
-            placeholder="Serviço"
+            placeholder="Ex: atendimento presencial"
           />
         </Field>
 

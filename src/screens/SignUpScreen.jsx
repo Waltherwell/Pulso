@@ -4,19 +4,26 @@ import { PulsoMark } from "../components/brand/PulsoMark";
 import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 
-
-export function SignUpScreen({ onCreateAccount, authError, authSuccess, onGoToLogin }) {
+export function SignUpScreen({
+  onCreateAccount,
+  authError,
+  authSuccess,
+  onGoToLogin,
+}) {
   const [form, setForm] = React.useState({
     fullName: "",
     businessName: "",
     email: "",
     password: "",
+    avatarFile: null,
   });
+
   const [loading, setLoading] = React.useState(false);
   const [showPassword, setShowPassword] = React.useState(false);
 
   async function handleSubmit() {
     setLoading(true);
+
     try {
       await onCreateAccount(form);
     } finally {
@@ -29,10 +36,12 @@ export function SignUpScreen({ onCreateAccount, authError, authSuccess, onGoToLo
       <div className="bg-white px-6 pt-7 pb-5 border-b border-[#0F3D3E]/8">
         <div className="flex items-center gap-3">
           <PulsoMark />
+
           <div>
             <p className="text-[11px] uppercase tracking-[0.22em] text-[#0F3D3E]/55">
               PULSO
             </p>
+
             <h2 className="text-2xl font-semibold text-[#1E1E1E] mt-2">
               Criar conta
             </h2>
@@ -48,15 +57,53 @@ export function SignUpScreen({ onCreateAccount, authError, authSuccess, onGoToLo
         <Field label="Seu nome">
           <Input
             value={form.fullName}
-            onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                fullName: e.target.value,
+              })
+            }
             placeholder="Seu nome"
           />
+        </Field>
+
+        <Field label="Foto de perfil">
+          <div className="rounded-2xl bg-[#F4EFE8] px-4 py-4 border border-[#0F3D3E]/10">
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(event) => {
+                const file = event.target.files?.[0] || null;
+
+                setForm((current) => ({
+                  ...current,
+                  avatarFile: file,
+                }));
+              }}
+              className="block w-full text-sm text-[#1E1E1E]/70 file:mr-4 file:rounded-xl file:border-0 file:bg-[#F9D00B] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-[#1E1E1E]"
+            />
+
+            <p className="mt-2 text-xs text-[#1E1E1E]/50">
+              Opcional. Se não enviar foto, usaremos as iniciais do seu nome.
+            </p>
+
+            {form.avatarFile ? (
+              <p className="mt-2 text-xs font-medium text-[#0F3D3E]">
+                Foto selecionada: {form.avatarFile.name}
+              </p>
+            ) : null}
+          </div>
         </Field>
 
         <Field label="Nome do negócio">
           <Input
             value={form.businessName}
-            onChange={(e) => setForm({ ...form, businessName: e.target.value })}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                businessName: e.target.value,
+              })
+            }
             placeholder="Ex: Studio Mariana"
           />
         </Field>
@@ -64,7 +111,12 @@ export function SignUpScreen({ onCreateAccount, authError, authSuccess, onGoToLo
         <Field label="Email">
           <Input
             value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                email: e.target.value,
+              })
+            }
             placeholder="seu@email.com"
           />
         </Field>
@@ -74,10 +126,16 @@ export function SignUpScreen({ onCreateAccount, authError, authSuccess, onGoToLo
             <input
               type={showPassword ? "text" : "password"}
               value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  password: e.target.value,
+                })
+              }
               className="bg-transparent outline-none flex-1"
               placeholder="••••••••"
             />
+
             <button
               type="button"
               onClick={() => setShowPassword((value) => !value)}
@@ -102,6 +160,7 @@ export function SignUpScreen({ onCreateAccount, authError, authSuccess, onGoToLo
 
         <div className="space-y-3 pt-2">
           <button
+            type="button"
             onClick={handleSubmit}
             disabled={loading}
             className="w-full rounded-2xl bg-[#0F3D3E] text-white py-3.5 text-sm font-semibold shadow-md disabled:opacity-60"

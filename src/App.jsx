@@ -1,6 +1,9 @@
 import React from "react";
+import { ProfileModal } from "./components/profile/ProfileModal";
+import { uploadAvatar } from "./services/uploadAvatar";
 import { supabase } from "./lib/supabase";
 import { PulsoMark } from "./components/brand/PulsoMark";
+import { Avatar } from "./components/Avatar";
 
 import { usePulsoDatabase } from "./hooks/usePulsoDatabase";
 
@@ -15,7 +18,6 @@ import { SalesScreen } from "./screens/SalesScreen";
 import { NewClientModal } from "./modals/NewClientModal";
 import { NewAppointmentModal } from "./modals/NewAppointmentModal";
 import { NewSaleModal } from "./modals/NewSaleModal";
-import { EditProfileModal } from "./modals/EditProfileModal";
 import { EditClientModal } from "./modals/EditClientModal";
 import { EditAppointmentModal } from "./modals/EditAppointmentModal";
 
@@ -45,11 +47,35 @@ export default function App() {
 
   const { db, isReady, repository, persist } = usePulsoDatabase();
 
-  const userInitial = String(db?.user?.name || "U")
-    .trim()
-    .charAt(0)
-    .toUpperCase();
+  const profile = React.useMemo(
+    () => ({
+      full_name:
+        db?.user?.name ||
+        db?.user?.fullName ||
+        db?.user?.full_name ||
+        "Usuário Pulso",
 
+      email:
+        db?.user?.email ||
+        "",
+
+      phone:
+        db?.user?.phone ||
+        "",
+
+      business_name:
+        db?.user?.businessName ||
+        db?.user?.business_name ||
+        "",
+
+      avatar_url:
+        db?.user?.avatarUrl ||
+        db?.user?.avatar_url ||
+        db?.user?.photoUrl ||
+        "",
+    }),
+    [db?.user]
+  );
   React.useEffect(() => {
     function handleClickOutside(event) {
       if (
@@ -124,6 +150,71 @@ export default function App() {
     persist(next);
   }
 
+  async function syncCurrentUserProfile() {
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError) {
+      throw userError;
+    }
+
+    if (!user) {
+      return;
+    }
+
+    const { data: profileData, error: profileError } = await supabase
+      .from("profiles")
+      .select("full_name, phone, avatar_url")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError) {
+      throw profileError;
+    }
+
+    const { data: businessData, error: businessError } = await supabase
+      .from("businesses")
+      .select("name")
+      .eq("owner_user_id", user.id)
+      .limit(1)
+      .maybeSingle();
+
+    if (businessError) {
+      throw businessError;
+    }
+
+    await persist({
+      ...db,
+      user: {
+        ...db.user,
+        name:
+          profileData?.full_name ||
+          user.user_metadata?.full_name ||
+          user.email?.split("@")[0] ||
+          "Usuário Pulso",
+
+        email: user.email || "",
+
+        phone: profileData?.phone || "",
+
+        businessName:
+          businessData?.name ||
+          user.user_metadata?.business_name ||
+          "Meu Negócio",
+
+        business_name:
+          businessData?.name ||
+          user.user_metadata?.business_name ||
+          "Meu Negócio",
+
+        avatarUrl: profileData?.avatar_url || "",
+        avatar_url: profileData?.avatar_url || "",
+      },
+    });
+  }
+
   async function handleLogout() {
     const confirmed = window.confirm("Deseja deslogar da PULSO?");
     if (!confirmed) return;
@@ -183,14 +274,26 @@ export default function App() {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)/g, "");
 
-    const { error: profileError } = await supabase.from("profiles").upsert({
-      id: user.id,
-      full_name: fullName,
-      phone: null,
-    });
+    const { data: existingProfile, error: readProfileError } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("id", user.id)
+      .maybeSingle();
 
-    if (profileError) {
-      throw new Error(`Erro ao criar/atualizar perfil: ${profileError.message}`);
+    if (readProfileError) {
+      throw new Error(`Erro ao buscar perfil: ${readProfileError.message}`);
+    }
+
+    if (!existingProfile) {
+      const { error: profileError } = await supabase.from("profiles").insert({
+        id: user.id,
+        full_name: fullName,
+        phone: null,
+      });
+
+      if (profileError) {
+        throw new Error(`Erro ao criar perfil: ${profileError.message}`);
+      }
     }
 
     const { data: existingBusiness, error: readBusinessError } = await supabase
@@ -244,6 +347,12 @@ export default function App() {
     }
 
     await ensureAccountSetup();
+    await syncCurrentUserProfile();
+    
+    if (repository.mode === "supabase") {
+      const fresh = await repository.load();
+      await persist(fresh);
+    }
   }
 
   async function handleSupabaseSignUp(form) {
@@ -285,10 +394,181 @@ export default function App() {
     }
 
     await ensureAccountSetup();
+
+    let avatarUrl = null;
+
+    if (form.avatarFile) {
+      avatarUrl = await uploadAvatar(supabase, userId, form.avatarFile);
+    }
+
+    const { error: profileError } = await supabase.from("profiles").upsert({
+      id: userId,
+      full_name: form.fullName,
+      phone: null,
+      avatar_url: avatarUrl,
+    });
+
+    if (profileError) {
+      setAuthError(profileError.message);
+      throw profileError;
+    }
+
+    if (repository.mode === "supabase") {
+      const fresh = await repository.load();
+
+      await persist({
+        ...fresh,
+        user: {
+          ...fresh.user,
+          name: form.fullName,
+          avatarUrl,
+          avatar_url: avatarUrl,
+        },
+      });
+    }
+
     setAuthSuccess("Conta criada com sucesso.");
     setCurrentScreen("Dashboard");
   }
 
+  async function handleUpdateProfile(form) {
+    if (actionLoading) return;
+
+    setAppError("");
+    setActionLoading(true);
+
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) {
+        throw userError;
+      }
+
+      if (!user) {
+        throw new Error("Usuário não encontrado.");
+      }
+
+      const fullName = form.fullName?.trim() || "Usuário Pulso";
+      const phone = form.phone?.trim() || null;
+      const businessName = form.businessName?.trim() || "Meu Negócio";
+      const newEmail = form.email?.trim();
+
+      if (!newEmail) {
+        throw new Error("Informe um e-mail válido.");
+      }
+
+      let avatarUrl = profile.avatar_url || null;
+
+      if (form.avatarFile) {
+        avatarUrl = await uploadAvatar(supabase, user.id, form.avatarFile);
+      }
+
+      if (newEmail && newEmail !== user.email) {
+        const { error: emailError } = await supabase.auth.updateUser({
+          email: newEmail,
+        });
+
+        if (emailError) {
+          throw emailError;
+        }
+
+        setAppError(
+          "Perfil salvo. Para concluir a troca de e-mail, confirme o link enviado pelo Supabase."
+        );
+      }
+
+      const { error: metadataError } = await supabase.auth.updateUser({
+        data: {
+          full_name: fullName,
+          business_name: businessName,
+        },
+      });
+
+      if (metadataError) {
+        throw metadataError;
+      }
+
+      const { error: profileError } = await supabase.from("profiles").upsert({
+        id: user.id,
+        full_name: fullName,
+        phone,
+        avatar_url: avatarUrl,
+      });
+
+      if (profileError) {
+        throw profileError;
+      }
+
+      const { data: business, error: businessReadError } = await supabase
+        .from("businesses")
+        .select("id")
+        .eq("owner_user_id", user.id)
+        .limit(1)
+        .maybeSingle();
+
+      if (businessReadError) {
+        throw businessReadError;
+      }
+
+      if (business?.id) {
+        const { error: businessUpdateError } = await supabase
+          .from("businesses")
+          .update({
+            name: businessName,
+          })
+          .eq("id", business.id);
+
+        if (businessUpdateError) {
+          throw businessUpdateError;
+        }
+      }
+
+      if (repository.mode === "supabase") {
+        const fresh = await repository.load();
+
+        await persist({
+          ...fresh,
+          user: {
+            ...fresh.user,
+            name: fullName,
+            email: newEmail,
+            phone,
+            businessName,
+            business_name: businessName,
+            avatarUrl,
+            avatar_url: avatarUrl,
+          },
+        });
+      } else {
+        updateDb((current) => ({
+          ...current,
+          user: {
+            ...current.user,
+            name: fullName,
+            email: newEmail,
+            phone,
+            businessName,
+            business_name: businessName,
+            avatarUrl,
+            avatar_url: avatarUrl,
+          },
+        }));
+      }
+
+      setModal(null);
+      return true;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Erro ao atualizar perfil.";
+      setAppError(message);
+      throw new Error(message);
+    } finally {
+      setActionLoading(false);
+    }
+  }
   async function saveProfile(form) {
     if (actionLoading) return;
 
@@ -527,15 +807,15 @@ export default function App() {
         appointments: current.appointments.map((item) =>
           String(item.id) === String(selectedAppointment.id)
             ? {
-                ...item,
-                clientId: form.clientId,
-                name: client?.name || "Cliente",
-                service: form.service,
-                date: form.date,
-                time: form.time,
-                value: Number(form.value || 0),
-                status: form.status,
-              }
+              ...item,
+              clientId: form.clientId,
+              name: client?.name || "Cliente",
+              service: form.service,
+              date: form.date,
+              time: form.time,
+              value: Number(form.value || 0),
+              status: form.status,
+            }
             : item
         ),
       }));
@@ -776,6 +1056,16 @@ export default function App() {
     currentScreen === "Agenda" ||
     currentScreen === "Vendas";
 
+  React.useEffect(() => {
+    if (!isReady || !isAuthenticatedArea) {
+      return;
+    }
+
+    syncCurrentUserProfile().catch((error) => {
+      console.error("Erro ao sincronizar perfil:", error);
+    });
+  }, [isReady, isAuthenticatedArea]);
+
   if (!isReady) {
     return (
       <div className="min-h-screen bg-[#F4EFE8] p-6 flex items-center justify-center">
@@ -783,9 +1073,11 @@ export default function App() {
           <div className="flex items-center justify-center mb-4">
             <PulsoMark />
           </div>
+
           <h2 className="text-xl font-semibold text-[#0F3D3E]">
             Inicializando PULSO
           </h2>
+
           <p className="text-sm text-[#0F3D3E]/65 mt-2">
             Preparando a base do projeto.
           </p>
@@ -809,6 +1101,7 @@ export default function App() {
               <p className="text-[11px] uppercase tracking-[0.22em] text-[#0F3D3E]/55">
                 PULSO
               </p>
+
               <p className="text-sm font-medium text-[#0F3D3E]/75">
                 Clientes, agenda e vendas
               </p>
@@ -819,9 +1112,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setUserMenuOpen((value) => !value)}
-              className="w-12 h-12 rounded-2xl bg-[#0F3D3E] text-white text-sm font-semibold shadow-sm"
+              className="rounded-2xl bg-white border border-[#0F3D3E]/10 p-1 shadow-sm"
+              title="Abrir menu do perfil"
             >
-              {userInitial}
+              <Avatar
+                name={profile.full_name}
+                avatarUrl={profile.avatar_url}
+                size="md"
+              />
             </button>
 
             {userMenuOpen ? (
@@ -903,10 +1201,10 @@ export default function App() {
       ) : null}
 
       {modal === "profile" ? (
-        <EditProfileModal
-          user={db.user}
+        <ProfileModal
+          profile={profile}
           onClose={() => setModal(null)}
-          onSave={saveProfile}
+          onSave={handleUpdateProfile}
         />
       ) : null}
 
