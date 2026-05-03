@@ -1,4 +1,5 @@
 import React from "react";
+import { Analytics } from "@vercel/analytics/react";
 import { ProfileModal } from "./components/profile/ProfileModal";
 import { uploadAvatar } from "./services/uploadAvatar";
 import { supabase } from "./lib/supabase";
@@ -1230,6 +1231,8 @@ export default function App() {
           onSave={createSale}
         />
       ) : null}
+
+      <Analytics />
     </div>
   );
 }
